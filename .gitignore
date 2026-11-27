@@ -31,3 +31,9 @@ htmlcov/
 
 # Jupyter Notebook
 .ipynb_checkpoints/
+
+# Local demonstrations, checkpoints and evaluation results
+/data/
+/checkpoints/
+/outputs/
+.DS_Store
