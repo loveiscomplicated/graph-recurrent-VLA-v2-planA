@@ -1,4 +1,5 @@
 """Edge-gated message passing and readout over a disjoint graph batch."""
+
 from dataclasses import dataclass
 from itertools import accumulate
 
@@ -25,16 +26,22 @@ class PackedGraphs:
         offsets = accumulate([0, *counts[:-1]])
         indices = [graph.edge_index + offset for graph, offset in zip(graphs, offsets)]
         return cls(
-            torch.as_tensor(np.concatenate([graph.nodes for graph in graphs]), device=device),
+            torch.as_tensor(
+                np.concatenate([graph.nodes for graph in graphs]), device=device
+            ),
             torch.as_tensor(np.concatenate(indices, axis=1), device=device),
-            torch.as_tensor(np.concatenate([graph.edges for graph in graphs]), device=device),
+            torch.as_tensor(
+                np.concatenate([graph.edges for graph in graphs]), device=device
+            ),
             torch.as_tensor(np.repeat(np.arange(len(graphs)), counts), device=device),
             torch.as_tensor(counts, device=device),
         )
 
 
 def _mlp(in_dim: int, hidden: int, out_dim: int) -> nn.Sequential:
-    return nn.Sequential(nn.Linear(in_dim, hidden), nn.SiLU(), nn.Linear(hidden, out_dim))
+    return nn.Sequential(
+        nn.Linear(in_dim, hidden), nn.SiLU(), nn.Linear(hidden, out_dim)
+    )
 
 
 class EdgeGatedLayer(nn.Module):
@@ -61,7 +68,9 @@ class GraphEncoder(nn.Module):
         super().__init__()
         self.node_projection = nn.Linear(NODE_DIM, hidden)
         self.layers = nn.ModuleList(EdgeGatedLayer(hidden) for _ in range(layers))
-        self.readout = nn.Sequential(nn.Linear(2 * hidden, readout_dim), nn.LayerNorm(readout_dim))
+        self.readout = nn.Sequential(
+            nn.Linear(2 * hidden, readout_dim), nn.LayerNorm(readout_dim)
+        )
 
     def forward(self, graphs: PackedGraphs) -> Tensor:
         features = self.node_projection(graphs.nodes)
