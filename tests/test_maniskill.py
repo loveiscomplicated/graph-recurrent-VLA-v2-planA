@@ -21,7 +21,8 @@ def test_real_rgbd_rollout_and_episode_reset(tmp_path):
     torch.set_num_threads(1)
     torch.manual_seed(0)
     benchmark = PandaBenchmark(EnvConfig(
-        horizon=3, sensor_configs={"base_camera": {"width": 128, "height": 128}},
+        horizon=3, camera_profile="shared_peg_v1",
+        sensor_configs={"base_camera": {"width": 128, "height": 128}},
     ))
     graph_builder = GraphBuilder(GeometryConfig(max_nodes=32))
     config = ModelConfig(graph_hidden=12, graph_layers=1, graph_readout=16, d_model=16)

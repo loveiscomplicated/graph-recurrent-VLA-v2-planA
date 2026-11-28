@@ -5,7 +5,7 @@ import pytest
 
 from scripts.run_utils import Experiment
 from src.perception.geometry import GeometryConfig, GraphBuilder
-from src.perception.rgbd import RGBDFrame
+from src.perception.rgbd import RGBDFrame, validate_camera_profile
 
 
 def frame(depth):
@@ -72,3 +72,29 @@ def test_invalid_configuration(tmp_path):
     config.write_text("model: {robot_dim: 15}")
     with pytest.raises(ValueError, match="robot_dim"):
         Experiment(config)
+
+
+def test_camera_profile_rejects_a_different_camera():
+    from src.envs.config import SHARED_CAMERA_EYE, SHARED_CAMERA_TARGET, EnvConfig
+
+    eye = np.asarray(SHARED_CAMERA_EYE)
+    forward = np.asarray(SHARED_CAMERA_TARGET) - eye
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0, 0, 1])
+    right /= np.linalg.norm(right)
+    down = np.cross(forward, right)
+    rotation = np.stack([right, down, forward])
+    transform = np.column_stack((rotation, -rotation @ eye))
+    camera = RGBDFrame(
+        np.zeros((128, 128, 3), np.uint8),
+        np.ones((128, 128), np.float32),
+        np.array([[64, 0, 64], [0, 64, 64], [0, 0, 1]], np.float32),
+        transform,
+    )
+    validate_camera_profile(camera, "shared_peg_v1")
+    moved = transform.copy()
+    moved[0, 3] += 0.1
+    with pytest.raises(ValueError, match="camera calibration"):
+        validate_camera_profile(replace(camera, world_to_camera_cv=moved), "shared_peg_v1")
+    with pytest.raises(ValueError, match="fixes"):
+        EnvConfig(camera_profile="shared_peg_v1", sensor_configs={"base_camera": {"fov": 1.0}})

@@ -9,7 +9,7 @@ from time import perf_counter
 import numpy as np
 
 from src.perception.geometry import GRAPH_SCHEMA_VERSION, GeometricGraph, GraphBuilder
-from src.perception.rgbd import Observation, RGBDFrame
+from src.perception.rgbd import Observation, RGBDFrame, validate_camera_profile
 from src.utils.files import atomic_output, sha256
 
 DATASET_VERSION = 1
@@ -145,10 +145,11 @@ class EpisodeDataset:
                     f"Unaligned camera arrays in {self.records[index]['path']}"
                 )
             start = perf_counter()
-            graphs = [
-                self.graph_builder(RGBDFrame(*frame))
-                for frame in zip(*frames, strict=True)
-            ]
+            graphs = []
+            for values in zip(*frames, strict=True):
+                frame = RGBDFrame(*values)
+                validate_camera_profile(frame, self.contract.get("camera_profile"))
+                graphs.append(self.graph_builder(frame))
             seconds = perf_counter() - start
         with atomic_output(path) as target:
             np.savez(

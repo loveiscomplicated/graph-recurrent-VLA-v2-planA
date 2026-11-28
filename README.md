@@ -49,6 +49,14 @@ demonstrations.
 
 ## Observation and graph
 
+The provided configs select the shared fixed base camera used by the source
+repository: world position `[0.65, -0.30, 0.65]` m, looking at
+`[0.065, 0.297, 0.11]` m, with a 90-degree vertical field of view.
+The camera profile is recorded in the dataset and checkpoint contracts, and
+the actual camera calibration is checked when collecting or importing frames.
+Datasets and checkpoints from other camera positions need separate experiment
+configs and must be evaluated with the camera used to collect their data.
+
 The benchmark adapter converts calibrated RGB-D with depth in millimetres to
 metres. The graph builder backprojects using OpenCV intrinsics and the recorded
 world-to-camera transform. It retains the observed surface in a configurable

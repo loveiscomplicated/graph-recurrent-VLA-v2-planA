@@ -3,7 +3,8 @@ import numpy as np
 import torch
 
 from src.envs.config import ACTION_DIM, CONTROL_MODE, EnvConfig
-from src.perception.rgbd import Observation, RGBDFrame
+from src.envs.panda_observation import panda_observation
+from src.perception.rgbd import Observation, validate_camera_profile
 
 from .peg_insertion import make_peg_insertion_env
 
@@ -36,31 +37,17 @@ class PandaBenchmark:
         camera_name = self.config.camera
         images = observation["sensor_data"][camera_name]
         params = observation["sensor_param"][camera_name]
-        rgb, depth_mm = _single(images["rgb"]), _single(images["depth"])
-        if depth_mm.ndim != 3 or depth_mm.shape[-1] != 1 or rgb.dtype != np.uint8:
-            raise ValueError("Expected uint8 RGB and ManiSkill depth [1,H,W,1] in millimetres")
-        camera = RGBDFrame(
-            rgb.copy(),
-            depth_mm[..., 0].astype(np.float32) * 0.001,
-            _single(params["intrinsic_cv"]).astype(np.float32),
-            _single(params["extrinsic_cv"]).astype(np.float32),
+        result = panda_observation(
+            _single(images["rgb"]),
+            _single(images["depth"]),
+            _single(params["intrinsic_cv"]),
+            _single(params["extrinsic_cv"]),
+            _single(observation["agent"]["qpos"]),
+            _single(observation["agent"]["qvel"]),
+            _single(observation["extra"]["tcp_pose"]),
         )
-        qpos = _single(observation["agent"]["qpos"])
-        qvel = _single(observation["agent"]["qvel"])
-        tcp_pose = _single(observation["extra"]["tcp_pose"]).copy()
-        if qpos.shape != (9,) or qvel.shape != (9,) or tcp_pose.shape != (7,):
-            raise ValueError("Expected Panda qpos[9], qvel[9] and world TCP pose[7]")
-        quaternion = tcp_pose[3:]
-        # A quaternion and its negation describe the same pose.
-        nonzero = np.flatnonzero(quaternion)
-        if not len(nonzero):
-            raise ValueError("TCP observation has a zero quaternion")
-        if quaternion[nonzero[0]] < 0:
-            quaternion *= -1
-        robot = np.concatenate((qpos, qvel, tcp_pose)).astype(np.float32)
-        if not np.isfinite(robot).all():
-            raise ValueError("Robot observation contains non-finite values")
-        return Observation(camera, robot)
+        validate_camera_profile(result.camera, self.config.camera_profile)
+        return result
 
     @staticmethod
     def action(env, action: np.ndarray) -> torch.Tensor:

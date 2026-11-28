@@ -30,6 +30,7 @@ import gymnasium as gym  # noqa: E402
 import mani_skill.envs  # noqa: E402,F401 - registers PegInsertionSide-v1
 import torch  # noqa: E402
 from mani_skill.utils import sapien_utils  # noqa: E402
+from src.envs.config import SHARED_CAMERA_EYE, SHARED_CAMERA_TARGET, SHARED_CAMERA_VERTICAL_FOV
 
 
 def _camera_configs_with_defaults(sensor_configs: dict | None) -> dict:
@@ -38,9 +39,9 @@ def _camera_configs_with_defaults(sensor_configs: dict | None) -> dict:
     base_camera = {
         "width": 512,
         "height": 512,
-        "fov": math.pi / 2,
+        "fov": math.radians(SHARED_CAMERA_VERTICAL_FOV),
         "pose": sapien_utils.look_at(
-            eye=[0.65, -0.30, 0.65], target=[0.065, 0.297, 0.11]
+            eye=SHARED_CAMERA_EYE, target=SHARED_CAMERA_TARGET
         ),
     }
     # ManiSkill applies global overrides first and camera-specific overrides second.

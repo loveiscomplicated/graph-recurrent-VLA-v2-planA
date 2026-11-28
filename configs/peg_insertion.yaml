@@ -1,5 +1,6 @@
 env:
   camera: base_camera
+  camera_profile: shared_peg_v1
   horizon: 250
   device: cpu
   sensor_configs:
