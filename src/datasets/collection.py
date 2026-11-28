@@ -1,12 +1,13 @@
 """Collect fixed-hole scripted demonstrations with explicit episode splits."""
+
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
 
 from src.envs.config import observation_contract
-from src.envs.panda_actions import bound_action
 from src.envs.maniskill.adapter import PandaBenchmark, scalar
 from src.envs.maniskill.scripted_expert import ScriptedExpert
+from src.envs.panda_actions import bound_action
 from src.utils.files import sha256, write_json
 
 from .episodes import ALIGNMENT, DATASET_VERSION, save_episode
@@ -25,7 +26,9 @@ class CollectionConfig:
             if type(value) is not int or value < 1:
                 raise ValueError(f"collection.{name} must be a positive integer")
         if self.max_attempts < self.train_episodes + self.validation_episodes:
-            raise ValueError("collection.max_attempts must cover the requested episode count")
+            raise ValueError(
+                "collection.max_attempts must cover the requested episode count"
+            )
         if type(self.seed_start) is not int or self.seed_start < 0:
             raise ValueError("collection.seed_start must be a nonnegative integer")
 
@@ -46,9 +49,14 @@ def collect(benchmark: PandaBenchmark, root: Path, config: CollectionConfig) -> 
         "expert": {
             "name": "ScriptedExpert",
             "legacy_commit": "42e2efc",
-            "code_sha256": sha256(Path(__file__).parent.parent / "envs/maniskill/scripted_expert.py"),
+            "code_sha256": sha256(
+                Path(__file__).parent.parent / "envs/maniskill/scripted_expert.py"
+            ),
         },
-        "versions": {name: version(name) for name in ("mani-skill", "sapien", "gymnasium", "torch", "numpy")},
+        "versions": {
+            name: version(name)
+            for name in ("mani-skill", "sapien", "gymnasium", "torch", "numpy")
+        },
         "collection": asdict(config),
         "complete": False,
         "episodes": [],
@@ -66,7 +74,9 @@ def collect(benchmark: PandaBenchmark, root: Path, config: CollectionConfig) -> 
                 samples.append(benchmark.observe(raw))
                 clean = bound_action(expert.act())
                 actions.append(clean)
-                raw, _, terminated, truncated, info = env.step(benchmark.action(env, clean))
+                raw, _, terminated, truncated, info = env.step(
+                    benchmark.action(env, clean)
+                )
                 success = bool(scalar(info["success"]))
                 if success or scalar(terminated) or scalar(truncated):
                     break
@@ -74,13 +84,27 @@ def collect(benchmark: PandaBenchmark, root: Path, config: CollectionConfig) -> 
             attempt = dict(seed=seed, steps=len(actions), success=success)
             manifest["attempts"].append(attempt)
             if success:
-                split = "train" if len(manifest["episodes"]) < config.train_episodes else "validation"
+                split = (
+                    "train"
+                    if len(manifest["episodes"]) < config.train_episodes
+                    else "validation"
+                )
                 path = root / f"episode_{seed:08d}.npz"
                 save_episode(path, samples, actions)
-                manifest["episodes"].append({**attempt, "split": split, "path": path.name, "sha256": sha256(path)})
+                manifest["episodes"].append(
+                    {
+                        **attempt,
+                        "split": split,
+                        "path": path.name,
+                        "sha256": sha256(path),
+                    }
+                )
             manifest["complete"] = len(manifest["episodes"]) == target
             write_json(manifest_path, manifest)
-            print(f"seed={seed} steps={len(actions)} success={success} kept={len(manifest['episodes'])}/{target}", flush=True)
+            print(
+                f"seed={seed} steps={len(actions)} success={success} kept={len(manifest['episodes'])}/{target}",
+                flush=True,
+            )
             if manifest["complete"]:
                 return manifest
     finally:

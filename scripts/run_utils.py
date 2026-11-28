@@ -1,6 +1,7 @@
 """Load experiment configuration and build simulator-independent settings."""
-from dataclasses import dataclass
+
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,9 +40,19 @@ class Paths:
 class Experiment:
     def __init__(self, path: Path):
         self.raw = load_config(path)
-        names = {"env", "geometry", "model", "collection", "training", "evaluation", "paths"}
+        names = {
+            "env",
+            "geometry",
+            "model",
+            "collection",
+            "training",
+            "evaluation",
+            "paths",
+        }
         if self.raw.keys() - names:
-            raise ValueError(f"Unknown configuration sections: {self.raw.keys() - names}")
+            raise ValueError(
+                f"Unknown configuration sections: {self.raw.keys() - names}"
+            )
         for name, section in self.raw.items():
             if not isinstance(section, dict):
                 raise ValueError(f"Configuration section {name} must be a mapping")
@@ -50,7 +61,9 @@ class Experiment:
         self.model = ModelConfig(**self.section("model"))
         self.paths = Paths(**self.section("paths"))
         if (self.model.robot_dim, self.model.action_dim) != (ROBOT_DIM, ACTION_DIM):
-            raise ValueError(f"Panda config requires robot_dim={ROBOT_DIM}, action_dim={ACTION_DIM}")
+            raise ValueError(
+                f"Panda config requires robot_dim={ROBOT_DIM}, action_dim={ACTION_DIM}"
+            )
 
     def section(self, name: str) -> dict:
         return self.raw.get(name, {})

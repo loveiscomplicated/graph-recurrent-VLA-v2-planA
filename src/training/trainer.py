@@ -1,8 +1,9 @@
 """Joint graph encoder and recurrent behavioral cloning training."""
-from dataclasses import asdict, dataclass
-from pathlib import Path
+
 import platform
 import random
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -39,8 +40,15 @@ class TrainConfig:
         if type(self.seed) is not int or self.seed < 0:
             raise ValueError("training.seed must be a nonnegative integer")
         rates = (self.learning_rate, self.weight_decay, self.grad_clip)
-        if not np.isfinite(rates).all() or self.learning_rate <= 0 or self.weight_decay < 0 or self.grad_clip <= 0:
-            raise ValueError("Expected positive learning rate and grad clip, and nonnegative weight decay")
+        if (
+            not np.isfinite(rates).all()
+            or self.learning_rate <= 0
+            or self.weight_decay < 0
+            or self.grad_clip <= 0
+        ):
+            raise ValueError(
+                "Expected positive learning rate and grad clip, and nonnegative weight decay"
+            )
         torch.device(self.device)
 
 
@@ -53,12 +61,16 @@ def load_checkpoint(path: Path, device: torch.device) -> dict:
 
 def _batches(indices: list[int], size: int):
     for start in range(0, len(indices), size):
-        yield indices[start:start + size]
+        yield indices[start : start + size]
 
 
 def _chunk(episodes: list[Episode], start: int, length: int, device: torch.device):
-    robot = np.zeros((len(episodes), length, episodes[0].robot.shape[1]), dtype=np.float32)
-    actions = np.zeros((len(episodes), length, episodes[0].actions.shape[1]), dtype=np.float32)
+    robot = np.zeros(
+        (len(episodes), length, episodes[0].robot.shape[1]), dtype=np.float32
+    )
+    actions = np.zeros(
+        (len(episodes), length, episodes[0].actions.shape[1]), dtype=np.float32
+    )
     mask = np.zeros((len(episodes), length), dtype=bool)
     graphs = []
     for row, episode in enumerate(episodes):
@@ -79,8 +91,12 @@ def _chunk(episodes: list[Episode], start: int, length: int, device: torch.devic
 
 class Trainer:
     def __init__(
-        self, dataset: EpisodeDataset, model: ModelConfig, settings: TrainConfig,
-        output: Path, effective_config: dict,
+        self,
+        dataset: EpisodeDataset,
+        model: ModelConfig,
+        settings: TrainConfig,
+        output: Path,
+        effective_config: dict,
     ):
         self.dataset = dataset
         self.model_config = model
@@ -95,7 +111,11 @@ class Trainer:
         for group in _batches(indices, self.settings.batch_size):
             episodes = [self.dataset[index] for index in group]
             episodes = [
-                Episode(stats.robot(item.robot), stats.action_targets(item.actions), item.graphs)
+                Episode(
+                    stats.robot(item.robot),
+                    stats.action_targets(item.actions),
+                    item.graphs,
+                )
                 for item in episodes
             ]
             frame_count = sum(len(item.actions) for item in episodes)
@@ -106,7 +126,9 @@ class Trainer:
             with torch.set_grad_enabled(optimizer is not None):
                 for start in range(0, max_length, self.settings.sequence_chunk):
                     length = min(max_length - start, self.settings.sequence_chunk)
-                    packed, robot, target, mask, frames = _chunk(episodes, start, length, self.device)
+                    packed, robot, target, mask, frames = _chunk(
+                        episodes, start, length, self.device
+                    )
                     prediction, state = model(packed, robot, frames, state)
                     # Keep the causal values across chunks while bounding the backward graph.
                     state = tuple((conv.detach(), ssm.detach()) for conv, ssm in state)
@@ -116,7 +138,9 @@ class Trainer:
                     if optimizer is not None:
                         (loss * (valid_frames / frame_count)).backward()
             if optimizer is not None:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), self.settings.grad_clip, error_if_nonfinite=True)
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), self.settings.grad_clip, error_if_nonfinite=True
+                )
                 optimizer.step()
             total_frames += frame_count
         return loss_sum / total_frames
@@ -129,11 +153,17 @@ class Trainer:
         torch.manual_seed(args.seed)
         self.output.mkdir(parents=True, exist_ok=True)
         checkpoint = self.output / "last.pt"
-        if checkpoint.exists() and (resume is None or resume.resolve() != checkpoint.resolve()):
-            raise FileExistsError(f"{checkpoint} already exists. Resume it or choose a new output.")
+        if checkpoint.exists() and (
+            resume is None or resume.resolve() != checkpoint.resolve()
+        ):
+            raise FileExistsError(
+                f"{checkpoint} already exists. Resume it or choose a new output."
+            )
 
         model = GraphRecurrentPolicy(self.model_config).to(self.device)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=args.weight_decay)
+        optimizer = torch.optim.AdamW(
+            model.parameters(), lr=args.learning_rate, weight_decay=args.weight_decay
+        )
         compatibility = {
             "model": asdict(self.model_config),
             "geometry": asdict(self.dataset.graph_builder.config),
@@ -141,7 +171,8 @@ class Trainer:
             "observation_contract": self.dataset.contract,
             "dataset_manifest_sha256": self.dataset.manifest_sha256,
             "training": {
-                key: value for key, value in asdict(args).items()
+                key: value
+                for key, value in asdict(args).items()
                 if key not in {"epochs", "device", "cpu_threads"}
             },
         }
@@ -151,13 +182,17 @@ class Trainer:
         else:
             previous = load_checkpoint(resume, self.device)
             if previous["compatibility"] != compatibility:
-                raise ValueError("Resume requires the same model, geometry, dataset and optimizer settings")
+                raise ValueError(
+                    "Resume requires the same model, geometry, dataset and optimizer settings"
+                )
             model.load_state_dict(previous["model_state"])
             optimizer.load_state_dict(previous["optimizer_state"])
             stats = Normalization.from_dict(previous["normalization"])
             start, history = previous["epoch"] + 1, previous["history"]
             if start > args.epochs:
-                raise ValueError(f"Set training.epochs to at least {start} to continue from {resume}")
+                raise ValueError(
+                    f"Set training.epochs to at least {start} to continue from {resume}"
+                )
 
         graph_stats = self.dataset.prepare()
         print(f"geometry cache {graph_stats}", flush=True)
@@ -169,14 +204,24 @@ class Trainer:
                 name: [self.dataset.records[index]["seed"] for index in indices]
                 for name, indices in self.dataset.splits.items()
             },
-            "versions": {"python": platform.python_version(), "torch": str(torch.__version__), "numpy": np.__version__},
+            "versions": {
+                "python": platform.python_version(),
+                "torch": str(torch.__version__),
+                "numpy": np.__version__,
+            },
         }
         for epoch in range(start, args.epochs + 1):
             # Epoch-derived shuffling makes an epoch-boundary restart independent of prior draws.
-            order = np.random.default_rng([args.seed, epoch]).permutation(train_indices).tolist()
+            order = (
+                np.random.default_rng([args.seed, epoch])
+                .permutation(train_indices)
+                .tolist()
+            )
             train_loss = self._epoch(model, order, stats, optimizer)
             val_loss = self._epoch(model, val_indices, stats)
-            history.append({"epoch": epoch, "train_loss": train_loss, "validation_loss": val_loss})
+            history.append(
+                {"epoch": epoch, "train_loss": train_loss, "validation_loss": val_loss}
+            )
             payload = {
                 "version": CHECKPOINT_VERSION,
                 "epoch": epoch,
@@ -190,9 +235,17 @@ class Trainer:
             }
             with atomic_output(checkpoint) as target:
                 torch.save(payload, target)
-            write_json(self.output / "training.json", {
-                "effective_config": self.effective_config, "history": history,
-                "dataset": provenance, "graph_cache": graph_stats,
-            })
-            print(f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}", flush=True)
+            write_json(
+                self.output / "training.json",
+                {
+                    "effective_config": self.effective_config,
+                    "history": history,
+                    "dataset": provenance,
+                    "graph_cache": graph_stats,
+                },
+            )
+            print(
+                f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}",
+                flush=True,
+            )
         return history

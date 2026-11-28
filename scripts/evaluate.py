@@ -1,7 +1,8 @@
 """Evaluate one policy checkpoint in closed-loop fixed-hole PegInsertionSide."""
+
 import argparse
-from dataclasses import asdict, replace
 import json
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import torch
@@ -21,7 +22,11 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--checkpoint", type=Path)
-    source.add_argument("--untrained", action="store_true", help="Create a fresh policy for a wiring smoke test")
+    source.add_argument(
+        "--untrained",
+        action="store_true",
+        help="Create a fresh policy for a wiring smoke test",
+    )
     parser.add_argument("--episodes", type=int)
     parser.add_argument("--horizon", type=int)
     parser.add_argument("--output", type=Path)
@@ -40,10 +45,14 @@ def main() -> None:
     torch.manual_seed(0)
     model = GraphRecurrentPolicy(cfg.model).to(device)
     provenance = {
-        "checkpoint": None, "untrained": args.untrained,
-        "config_file": str(args.config.resolve()), "model": asdict(cfg.model),
-        "geometry": asdict(cfg.geometry), "graph_schema": GRAPH_SCHEMA_VERSION,
-        "env": asdict(env), "observation_contract": observation_contract(env),
+        "checkpoint": None,
+        "untrained": args.untrained,
+        "config_file": str(args.config.resolve()),
+        "model": asdict(cfg.model),
+        "geometry": asdict(cfg.geometry),
+        "graph_schema": GRAPH_SCHEMA_VERSION,
+        "env": asdict(env),
+        "observation_contract": observation_contract(env),
         "evaluation": asdict(settings),
     }
     if args.checkpoint is None:
@@ -57,9 +66,13 @@ def main() -> None:
             or compatibility["graph_schema"] != GRAPH_SCHEMA_VERSION
             or compatibility["observation_contract"] != observation_contract(env)
         ):
-            raise ValueError("Checkpoint model, geometry or observation contract differs from evaluation config")
+            raise ValueError(
+                "Checkpoint model, geometry or observation contract differs from evaluation config"
+            )
         prior_seeds = set().union(*payload["provenance"]["seeds"].values())
-        if prior_seeds.intersection(range(settings.seed_start, settings.seed_start + settings.episodes)):
+        if prior_seeds.intersection(
+            range(settings.seed_start, settings.seed_start + settings.episodes)
+        ):
             raise ValueError("Evaluation reset seeds overlap demonstration seeds")
         model.load_state_dict(payload["model_state"])
         stats = Normalization.from_dict(payload["normalization"])
@@ -70,7 +83,13 @@ def main() -> None:
         )
 
     policy = StreamingPolicy(model, GraphBuilder(cfg.geometry), stats)
-    evaluator = Evaluator(PandaBenchmark(env), policy, settings, args.output or cfg.paths.evaluation, provenance)
+    evaluator = Evaluator(
+        PandaBenchmark(env),
+        policy,
+        settings,
+        args.output or cfg.paths.evaluation,
+        provenance,
+    )
     print(json.dumps(evaluator.run()["metrics"], indent=2))
 
 

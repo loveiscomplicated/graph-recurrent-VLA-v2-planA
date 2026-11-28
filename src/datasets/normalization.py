@@ -1,4 +1,5 @@
 """Train-split statistics for robot observations and normalized action targets."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,7 +18,9 @@ class Normalization:
 
     @classmethod
     def fit(cls, dataset: EpisodeDataset):
-        observations, actions = zip(*(dataset.labels(index) for index in dataset.splits["train"]))
+        observations, actions = zip(
+            *(dataset.labels(index) for index in dataset.splits["train"])
+        )
         robot = np.concatenate(observations)
         motion = np.concatenate(actions)[:, :6]
         return cls(
@@ -30,8 +33,10 @@ class Normalization:
     @classmethod
     def identity(cls, robot_dim: int):
         return cls(
-            np.zeros(robot_dim, np.float32), np.ones(robot_dim, np.float32),
-            np.zeros(6, np.float32), np.ones(6, np.float32),
+            np.zeros(robot_dim, np.float32),
+            np.ones(robot_dim, np.float32),
+            np.zeros(6, np.float32),
+            np.ones(6, np.float32),
         )
 
     def to_dict(self) -> dict:
@@ -39,7 +44,12 @@ class Normalization:
 
     @classmethod
     def from_dict(cls, values: dict):
-        return cls(**{key: np.asarray(value, dtype=np.float32) for key, value in values.items()})
+        return cls(
+            **{
+                key: np.asarray(value, dtype=np.float32)
+                for key, value in values.items()
+            }
+        )
 
     def robot(self, values: np.ndarray) -> np.ndarray:
         return (values - self.robot_mean) / self.robot_scale
