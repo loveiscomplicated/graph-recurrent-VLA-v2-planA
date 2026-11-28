@@ -1,8 +1,11 @@
 """Versioned raw demonstrations and reusable geometry-only episode cache."""
 
 import json
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from hashlib import sha256 as hash_bytes
+from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
 
@@ -76,7 +79,7 @@ class EpisodeDataset:
             )
         self.manifest_sha256 = sha256(manifest_path)
         self.records = manifest["episodes"]
-        self.splits = {"train": [], "validation": []}
+        self.splits = {"train": [], "validation": [], "test": []}
         seen_seeds, seen_paths = set(), set()
         for index, row in enumerate(self.records):
             path = Path(row["path"])
@@ -98,7 +101,7 @@ class EpisodeDataset:
             seen_seeds.add(seed)
             seen_paths.add(path)
             self.splits[row["split"]].append(index)
-        if not all(self.splits.values()):
+        if not self.splits["train"] or not self.splits["validation"]:
             raise ValueError(
                 "Dataset needs nonempty, seed-disjoint train and validation splits"
             )
@@ -164,23 +167,36 @@ class EpisodeDataset:
                 build_seconds=seconds,
             )
 
-    def prepare(self) -> dict:
+    def _prepare_episode(self, index):
+        path = self._cache_path(index)
+        cached = path.exists()
+        if not cached:
+            self._build_cache(index, path)
+        with np.load(path, allow_pickle=False) as cache:
+            nodes, edges = cache["node_offsets"], cache["edge_offsets"]
+            return (
+                len(nodes) - 1, int(nodes[-1]), int(edges[-1]),
+                int((np.diff(nodes) == 0).sum()), float(cache["build_seconds"]), int(cached),
+            )
+
+    def prepare(self, indices=None, *, workers: int = 1) -> dict:
+        if indices is None:
+            indices = range(len(self.records))
         summary = dict(
             frames=0, nodes=0, edges=0, empty_graphs=0, build_seconds=0.0, cache_hits=0
         )
-        for index in range(len(self.records)):
-            path = self._cache_path(index)
-            if path.exists():
-                summary["cache_hits"] += 1
-            else:
-                self._build_cache(index, path)
-            with np.load(path, allow_pickle=False) as cache:
-                nodes, edges = cache["node_offsets"], cache["edge_offsets"]
-                summary["frames"] += len(nodes) - 1
-                summary["nodes"] += int(nodes[-1])
-                summary["edges"] += int(edges[-1])
-                summary["empty_graphs"] += int((np.diff(nodes) == 0).sum())
-                summary["build_seconds"] += float(cache["build_seconds"])
+        # Spawn clean CPU workers even if the trainer has initialized CUDA.
+        executor = (
+            ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
+            if workers > 1 else nullcontext()
+        )
+        with executor as pool:
+            distribute = map if pool is None else pool.map
+            for completed, row in enumerate(distribute(self._prepare_episode, indices), 1):
+                for key, value in zip(summary, row, strict=True):
+                    summary[key] += value
+                if completed % 60 == 0:
+                    print(f"geometry cache {completed}/{len(indices)} episodes", flush=True)
         return summary
 
     def __getitem__(self, index) -> Episode:

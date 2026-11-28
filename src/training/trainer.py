@@ -3,6 +3,7 @@
 import platform
 import random
 from dataclasses import asdict, dataclass
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,7 @@ CHECKPOINT_VERSION = 1
 
 @dataclass(frozen=True)
 class TrainConfig:
-    epochs: int = 10
+    epochs: int | None = 10
     batch_size: int = 2
     sequence_chunk: int = 8
     learning_rate: float = 0.0003
@@ -31,14 +32,21 @@ class TrainConfig:
     seed: int = 0
     device: str = "cpu"
     cpu_threads: int = 1
+    cache_workers: int = 1
+    early_stopping_patience: int | None = None
 
     def __post_init__(self):
-        for name in ("epochs", "batch_size", "sequence_chunk", "cpu_threads"):
+        if self.epochs is not None and (type(self.epochs) is not int or self.epochs < 1):
+            raise ValueError("training.epochs must be a positive integer or null")
+        for name in ("batch_size", "sequence_chunk", "cpu_threads", "cache_workers"):
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"training.{name} must be a positive integer")
         if type(self.seed) is not int or self.seed < 0:
             raise ValueError("training.seed must be a nonnegative integer")
+        patience = self.early_stopping_patience
+        if patience is not None and (type(patience) is not int or patience < 1):
+            raise ValueError("training.early_stopping_patience must be a positive integer")
         rates = (self.learning_rate, self.weight_decay, self.grad_clip)
         if (
             not np.isfinite(rates).all()
@@ -173,7 +181,8 @@ class Trainer:
             "training": {
                 key: value
                 for key, value in asdict(args).items()
-                if key not in {"epochs", "device", "cpu_threads"}
+                if key not in {"epochs", "device", "cpu_threads", "cache_workers"}
+                and value is not None
             },
         }
         start, history = 1, []
@@ -189,15 +198,19 @@ class Trainer:
             optimizer.load_state_dict(previous["optimizer_state"])
             stats = Normalization.from_dict(previous["normalization"])
             start, history = previous["epoch"] + 1, previous["history"]
-            if start > args.epochs:
+            if previous.get("stopped_early"):
+                print(f"Early stopping already completed at epoch {previous['epoch']}", flush=True)
+                return history
+            if args.epochs is not None and start > args.epochs:
                 raise ValueError(
                     f"Set training.epochs to at least {start} to continue from {resume}"
                 )
 
-        graph_stats = self.dataset.prepare()
-        print(f"geometry cache {graph_stats}", flush=True)
         train_indices = self.dataset.splits["train"]
         val_indices = self.dataset.splits["validation"]
+        print(f"Preparing geometry for {len(train_indices)} train and {len(val_indices)} validation episodes", flush=True)
+        graph_stats = self.dataset.prepare(train_indices + val_indices, workers=args.cache_workers)
+        print(f"geometry cache {graph_stats}", flush=True)
         provenance = {
             "manifest_sha256": self.dataset.manifest_sha256,
             "seeds": {
@@ -210,7 +223,8 @@ class Trainer:
                 "numpy": np.__version__,
             },
         }
-        for epoch in range(start, args.epochs + 1):
+        epochs = count(start) if args.epochs is None else range(start, args.epochs + 1)
+        for epoch in epochs:
             # Epoch-derived shuffling makes an epoch-boundary restart independent of prior draws.
             order = (
                 np.random.default_rng([args.seed, epoch])
@@ -219,9 +233,19 @@ class Trainer:
             )
             train_loss = self._epoch(model, order, stats, optimizer)
             val_loss = self._epoch(model, val_indices, stats)
+            if not np.isfinite([train_loss, val_loss]).all():
+                raise FloatingPointError(f"Non-finite loss at epoch {epoch}")
             history.append(
                 {"epoch": epoch, "train_loss": train_loss, "validation_loss": val_loss}
             )
+            best = min(history, key=lambda row: row["validation_loss"])
+            patience = args.early_stopping_patience
+            stopped_early = patience is not None and epoch - best["epoch"] >= patience
+            selection = {
+                "best_epoch": best["epoch"],
+                "best_validation_loss": best["validation_loss"],
+                "stopped_early": stopped_early,
+            }
             payload = {
                 "version": CHECKPOINT_VERSION,
                 "epoch": epoch,
@@ -232,7 +256,11 @@ class Trainer:
                 "effective_config": self.effective_config,
                 "provenance": provenance,
                 "history": history,
+                **selection,
             }
+            if patience is not None and best["epoch"] == epoch:
+                with atomic_output(self.output / "best.pt") as target:
+                    torch.save(payload, target)
             with atomic_output(checkpoint) as target:
                 torch.save(payload, target)
             write_json(
@@ -242,10 +270,14 @@ class Trainer:
                     "history": history,
                     "dataset": provenance,
                     "graph_cache": graph_stats,
+                    **selection,
                 },
             )
             print(
                 f"epoch={epoch} train_loss={train_loss:.6f} val_loss={val_loss:.6f}",
                 flush=True,
             )
+            if stopped_early:
+                print(f"Early stop at epoch {epoch}; best validation epoch {best['epoch']}", flush=True)
+                break
         return history
