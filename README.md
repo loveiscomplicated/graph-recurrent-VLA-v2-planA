@@ -1,115 +1,151 @@
-# Graph-Recurrent VLA Plan A
+# Graph Recurrent VLA: shared ManiSkill prototype environment
 
-Train an independent policy for each manipulation task by applying behavioral
-cloning directly to a geometric graph encoder and a recurrent Mamba controller.
-The first benchmark is fixed-hole ManiSkill3 `PegInsertionSide-v1` with Panda
-and `pd_ee_delta_pose`. See [migration notes](docs/migration.md) for the source
-mapping and [the initial layout](docs/initial_repo_str.md) for project structure.
+## Corner detection
 
-## Run the fixed-hole benchmark
+`visual/corner_detection/` provides standalone current-frame RGB-D corner
+detection for the peg and box. The public `detect_tensors` and `detect` helpers
+select CUDA, MPS, or CPU in that order. Use
+`TorchCornerDetector.main()` for a dedicated rollout detector and `detect_cpu`
+for the explicit NumPy reference.
+See [corner detection](docs/corner_detection.md) for inputs, backend requirements,
+the saved-frame example, and the CPU/MPS extraction verification.
 
-The reference setup uses Python 3.11. The simulator also needs working Vulkan
-rendering and Pinocchio for CPU IK. On macOS the existing environment wrapper
-looks for Homebrew MoltenVK or uses the ICD from `VK_ICD_FILENAMES`. Install
-`.[test]` for training and tests without the simulator, or `.[sim,test]` for
-collection and rollout as well.
+## Data collection and GPU observations
+
+`data_collection/` selects episodes by the first Main frame's peg visibility.
+The default requires both ends and the grasp band; full camera-facing surface
+confirmation is an explicit alternative. The simulator also supports native
+CUDA RGB-D rendering and a separate raw observation output device.
+
+- [Data collection](docs/data_collection.md): filtering, policies and saved data.
+- [GPU observations](docs/gpu_observations.md): rendering and device checks.
+- [Collection verification](docs/data_collection_verification.md): results and limits.
 
 ```bash
-uv venv --python 3.11
-uv pip install -e '.[sim,test]'
-source .venv/bin/activate
-
-python -m scripts.evaluate --config configs/peg_insertion.yaml --untrained \
-  --episodes 1 --horizon 3 --output outputs/wiring_smoke.json
-
-python -m scripts.collect --config configs/peg_insertion.yaml
-python -m scripts.train --config configs/peg_insertion.yaml
-python -m scripts.evaluate --config configs/peg_insertion.yaml \
-  --checkpoint checkpoints/peg_insertion/last.pt
-
-python -m pytest -q
+python -m data_collection.collect_episodes --output outputs/initial_frames \
+  --num-episodes 10 --max-attempts 1000
 ```
 
-Run the commands from the repository root. Paths from YAML are relative to
-the working directory. For a small integration run, use
-`--train-episodes 1 --validation-episodes 1 --max-attempts 2` with collection
-and set `training.epochs: 1` in a copy of the config. Set `paths` in that copy
-to keep smoke artifacts together. Use `python -m pytest -q -m 'not simulator'`
-on machines without a simulator. An untrained or short-horizon rollout checks
-integration only.
+This command uses CPU physics/rendering and saves approved initial observations.
+To collect trajectories, provide a policy and step count as described in the guide.
 
-To resume, increase `training.epochs` to the desired total and run
-`python -m scripts.train --config configs/peg_insertion.yaml --resume checkpoints/peg_insertion/last.pt`.
-Resume starts at the next epoch with the optimizer and normalization restored.
-Reuse the same dataset, model, geometry and optimizer settings. The trainer
-saves the effective config and epoch metrics in `training.json`. The evaluator
-writes per-seed outcomes, returns, horizons, graph sizes and graph/model latency
-to its configured JSON path. It rejects reset seeds used in the checkpoint's
-demonstrations.
+## Elapsed-time measurements
 
-## Observation and graph
+For elapsed-time measurements of user-selected functions, callable modules, or
+code regions, use `utils.timer.Timer`. See [timing](docs/timing.md) for wrappers,
+decorators, per-name aggregates, and optional accelerator synchronization.
 
-The provided configs select the shared fixed base camera used by the source
-repository: world position `[0.65, -0.30, 0.65]` m, looking at
-`[0.065, 0.297, 0.11]` m, with a 90-degree vertical field of view.
-The camera profile is recorded in the dataset and checkpoint contracts, and
-the actual camera calibration is checked when collecting or importing frames.
-Datasets and checkpoints from other camera positions need separate experiment
-configs and must be evaluated with the camera used to collect their data.
+## Get started
 
-The benchmark adapter converts calibrated RGB-D with depth in millimetres to
-metres. The graph builder backprojects using OpenCV intrinsics and the recorded
-world-to-camera transform. It retains the observed surface in a configurable
-world-frame workspace and picks a point near each 12 mm voxel centre. For
-dense scenes deterministic farthest-point sampling reduces the result to at
-most 192 nodes. RGB is recorded and checked for alignment with depth. Graph
-features are derived from depth and calibration.
+Use Python 3.11 from the repository root:
 
-- A node has world XYZ in metres, a unit surface normal pointing toward the
-  camera, and a mask for normals with valid image neighbors. Normals are zero
-  when the local depth is missing or discontinuous.
-- A receiver uses up to eight nearest distinct senders. Each edge contains
-  sender XYZ minus receiver XYZ, followed by distance in metres.
-- Graphs can have zero or one node. The encoder emits a zero graph latent
-  for an empty frame and continues to use measured robot observations.
-- Panda supplies measured joint positions (9), velocities (9) and world TCP
-  position plus sign-canonicalized quaternion (7). Panda's action adapter
-  uses the three translation, three rotation, and one gripper commands.
-  It applies ManiSkill's unit norm limit to the rotation command.
+For PyTorch device selection, `utils.device_set.set_device()` chooses CUDA,
+then MPS, then CPU. Pass `"cpu"`, `"mps"`, or `"cuda:0"` to request a
+specific device; an unavailable accelerator raises an error. NumPy arrays
+remain on CPU:
 
-The default policy has **988,935 trainable parameters**.
+```python
+from utils.device_set import set_device
+import torch
 
-| Component | Default architecture | Parameters |
-| --- | --- | ---: |
-| Graph encoder | 3 edge-gated layers, width 112, concatenated mean/max readout to 256 | 403,072 |
-| Feature projection | Graph 256 + robot 25 to width 192 | 54,144 |
-| Mamba | 2 causal blocks, width 192, SSM state width 16, convolution width 4, expansion 2 | 506,112 |
-| Action head | 192 to 128 to 7 | 25,607 |
+device = set_device()  # or set_device("cpu")
+tensor = torch.ones(3, device=device)
+array = tensor.detach().cpu().numpy()
+```
 
-The graph builder and model can be reused with another benchmark adapter.
-Train separate weights for each task. The current observation/action codec,
-expert and CLI workflow implement Panda fixed-hole only.
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python examples/check_env.py
+.venv/bin/python examples/inspect_gt_state.py
+.venv/bin/python examples/render_episode.py
+.venv/bin/python examples/random_rollout.py
+```
 
-## Dataset and learning
+If an existing `.venv` was created by `uv` without `pip`, install with
+`uv pip install --python .venv/bin/python -r requirements.txt` instead.
 
-Each successful seed produces one NPZ containing aligned pre-action RGB-D,
-calibration, measured robot observations and bounded expert actions. The manifest
-records train and validation membership, seed attempts, file hashes, simulator
-configuration and expert provenance. The expert can read simulator state for
-demonstration generation. The saved observation and policy use the camera and
-robot fields only. The legacy Object21D/State36 exports require fresh RGB-D
-collection or conversion from compatible raw frames. The loaders here accept
-this repository's versioned episode format.
+`check_env.py` prints installed versions, actual simulation and render backends,
+observation/action spaces, and reset/step results. `render_episode.py` saves RGB
+frames to the ignored `outputs/render_test/` directory. Run the short CPU test
+suite with `.venv/bin/python -m unittest tests.test_maniskill_env -v`.
 
-Graphs are cached on disk by raw episode hash and geometry configuration.
-The trainer records build times, node/edge totals and cache hits. Robot and
-motion normalization use only the train split. Training averages six-axis
-normalized motion MSE and gripper BCE with logits over real timesteps. The two
-loss terms are added. One AdamW optimizer updates the entire policy. Right
-padding is masked. The controller carries state forward across training chunks
-and truncates gradients at the configured chunk boundary. Each episode starts
-with a fresh convolution and SSM state, including in streaming evaluation.
+On macOS, install Homebrew `molten-vk` if the simulator cannot create a Vulkan
+device. The environment factory detects the usual Homebrew ICD location. For a
+different installation, set `VK_ICD_FILENAMES` to its `MoltenVK_icd.json` path.
+On this machine, CPU simulation worked with ManiSkill 3.0.1, SAPIEN 3.0.3,
+Gymnasium 1.3.0, and PyTorch 2.14.1. CUDA was unavailable here; its path is
+available in the factory but has not been run on this host.
 
-The reference selective scan uses portable Torch operations. Its speed and
-accuracy at larger scale, GPU execution, moving-hole evaluation and other tasks
-still need verification.
+## Start a team prototype
+
+New workflows can use the root entrypoint with a team-owned YAML config:
+
+```yaml
+trainer: training.my_trainer:train
+device: auto
+```
+
+Run `python main.py --config path/to/config.yaml` from the repository root.
+The `trainer` value identifies an importable module and callable; the callable
+receives the complete config dictionary. Each team defines its remaining config
+fields and is responsible for recording the effective config with its experiment.
+The example target must be implemented by the team before it can run. Existing
+workflows retain their documented entrypoints.
+
+The repository shares only `PegInsertionSide-v1` simulator creation, observations,
+rendering examples, and model-independent ground truth. The root `visual/`,
+`graph/`, and `recurrent/` directories are team-owned. Each team chooses
+its own files, features, data, models, training, evaluation, and configuration.
+
+```python
+from envs.maniskill import get_gt_state, make_peg_insertion_env
+
+env = make_peg_insertion_env(seed=0, obs_mode="state")
+try:
+    observation, info = env.reset(seed=0)
+    state = get_gt_state(env)
+finally:
+    env.close()
+```
+
+- Visual: use `obs_mode="rgb"` and compare the team's visual output with GT.
+- Graph: read GT, then choose geometry, sampling, edges, and architecture inside `graph/`.
+- Recurrent: collect GT over time, then choose features, normalization, and model inside `recurrent/`.
+
+The teams can work independently. No cross-team interface or final architecture
+is fixed during this feasibility stage. See [ManiSkill details](envs/maniskill/README.md)
+for control modes, coordinate frames, cameras, geometry access, and known limits;
+see [project context](docs/project_context.md) for scope.
+
+The Graph team's independent surface-geometry comparison prototype is documented
+in [graph/prototype/README.md](graph/prototype/README.md), with its measured
+results in [docs/graph_prototype.md](docs/graph_prototype.md).
+
+The Graph team's PegInsertionSide subtask conditions and expert segmentation
+pipeline are documented in [graph/subtasks/README.md](graph/subtasks/README.md).
+See [docs/subtask_segmentation.md](docs/subtask_segmentation.md) for the measured
+91-episode validation, boundary limitations, and Reach baseline data readiness.
+
+The Recurrent team's controller comparison (MLP, stacked-history MLP, GRU, LSTM,
+CfC, RKN and Mamba on GT state under four observation-corruption levels) is
+documented in [recurrent/README.md](recurrent/README.md). On a GPU server run
+`bash recurrent/setup_server.sh` and then `sh recurrent/run_all.sh`.
+
+## Experiment tracking
+
+Existing Graph training and evaluation entrypoints now record scalar experiments
+to `experiments/<run_id>/`. W&B is optional; missing authentication selects offline
+mode, and missing SDK keeps local JSON logging. Vessl optionally loads
+`/root/.secrets/wandb.env`; see the setup guide. See
+[experiment tracking setup and integration scope](docs/experiment_tracking.md).
+
+To publish selected checkpoints, rollout videos, and metrics after an experiment,
+see [Hugging Face artifacts](docs/huggingface_artifacts.md). Repository initialization
+and publishing are explicit commands; training only records a local manifest.
+
+To forward a tmux session and selected train/eval log files to Discord, run the
+standalone [Discord notifier](docs/discord_notifications.md) with
+`DISCORD_WEBHOOK_URL` in the repository-root `.env` (with `python-dotenv` installed)
+or its environment. It batches output, respects rate-limit
+responses, and keeps local pane capture while delivery is unavailable.
